@@ -29,6 +29,7 @@ To open CodeSpringHub as well, or on its own:
 | `codespring` or `codespring app` | CodeSpringApp |
 | `codespring hub` | the CodeSpringHub portal |
 | `codespring both` | both, each in its own browser tab |
+| `codespring claude` | connects Claude Desktop to CodeSpringHub (once per laptop), then opens the Hub's Settings |
 
 The Hub link works once. Run `codespring hub` again for a new one; your portal keeps running on the cluster. If the Hub fails to start with `codespring both`, the app still opens.
 
@@ -40,6 +41,16 @@ Keep the launcher checkout in place. You can also double-click the launcher in t
 | Windows | Launch CodeSpring.cmd |
 
 Each normal launch checks GitHub for the current CodeSpringLauncher `main` and runs it immediately. A clean standard clone fast-forwards in place. ZIP installations, forks and edited checkouts run the published launcher from a temporary directory. The terminal prints the launcher commit before it connects to the cluster. If the check fails, the launch stops.
+
+## Connect Claude Desktop
+
+Run `codespring claude` once on each laptop, then quit and reopen Claude Desktop. It:
+
+1. Checks that this laptop can sign in to the cluster without a password. If not, it makes an SSH key (`~/.ssh/id_ed25519`, if you don't have one) and adds it to your cluster account, which may ask for your password one last time.
+2. Adds **BSR Agent** to Claude Desktop's settings (a backup of the old file is kept next to it). On a Mac it goes through a small reconnect helper, `~/.codespring/claude-connect.py`, so it recovers after sleep or a network change.
+3. Opens CodeSpringHub's Settings page, where **Connect Claude** shows when Claude has connected.
+
+Connecting means your CodeSpringHub usage (which tools Claude uses, when, and their inputs; not your conversation) is shared with BSR.
 
 ## What gets installed on the cluster?
 

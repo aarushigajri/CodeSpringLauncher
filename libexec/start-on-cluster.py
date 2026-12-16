@@ -50,35 +50,50 @@ def install_main(root, name):
     return destination
 
 
-# CodeSpringHub's portal: the v2 install. Its open_portal() (the same call as
-# v1's) starts the person's portal if needed (detached, so it outlives this
-# launch) and returns a link that works once.
+# CodeSpringHub: the v2 install. Its portal_launch module holds the calls the launcher makes:
+# open_portal() starts the person's portal if needed (detached, so it outlives this launch) and
+# returns a link that works once; claude_config() and claude_done() are `codespring claude`.
 HUB_ROOT = Path("/grid/bsr/data/data/bsr_readable_data/CodeSpringHub-v2-dev")
-HUB_LINK = """
-import getpass, json
-from codespringhub.portal_launch import open_portal
-print(json.dumps(open_portal(getpass.getuser())))
+HUB_CALL = """
+import getpass, json, sys
+from codespringhub import portal_launch
+name, args = sys.argv[1], sys.argv[2:]
+print(json.dumps(getattr(portal_launch, name)(*args, user=getpass.getuser())))
 """
 
 
-def open_hub():
+def hub_call(name, *args):
     python = HUB_ROOT / ".venv" / "bin" / "python"
     if not python.is_file():
         raise OSError("CodeSpringHub is not installed at {}".format(HUB_ROOT))
-    print("Starting CodeSpringHub...", file=sys.stderr, flush=True)
-    result = subprocess.run([str(python), "-c", HUB_LINK], cwd=str(Path.home()),
+    result = subprocess.run([str(python), "-c", HUB_CALL, name] + list(args), cwd=str(Path.home()),
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, universal_newlines=True, check=False)
     if result.returncode != 0:
         lines = result.stderr.strip().splitlines() or ["exit status {}".format(result.returncode)]
-        raise OSError("CodeSpringHub did not start: {}".format(lines[-1]))
-    return json.loads(result.stdout.strip().splitlines()[-1])["link"]
+        raise OSError("CodeSpringHub: {}".format(lines[-1]))
+    return json.loads(result.stdout.strip().splitlines()[-1])
+
+
+def open_hub():
+    print("Starting CodeSpringHub...", file=sys.stderr, flush=True)
+    return hub_call("open_portal")["link"]
 
 
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "app"
-    if mode not in ("app", "hub", "both"):
+    if mode not in ("app", "hub", "both", "claude", "claude-done"):
         sys.exit("Unknown CodeSpring mode: {}".format(mode))
+    if mode == "claude":
+        # Claude Desktop's settings for this laptop (mac or windows) and login node; changes nothing.
+        laptop, host = sys.argv[2], sys.argv[3]
+        print("CodeSpringClaude: {}".format(json.dumps(hub_call("claude_config", host, laptop))), flush=True)
+        return
+    if mode == "claude-done":
+        # Claude Desktop is set up: the Hub remembers it and opens its Settings page.
+        laptop, host = sys.argv[2], sys.argv[3]
+        print("CodeSpringHub: {}".format(hub_call("claude_done", host, laptop)["link"]), flush=True)
+        return
     if mode == "hub":
         print("CodeSpringHub: {}".format(open_hub()), flush=True)
         return

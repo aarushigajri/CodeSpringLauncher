@@ -79,13 +79,14 @@ if [[ "${1:-}" == --install-path ]]; then
     exit
 fi
 usage() {
-    printf 'Usage: codespring [app|hub|both]\n'
-    printf '  codespring        open CodeSpringApp (same as codespring app)\n'
-    printf '  codespring hub    open the CodeSpringHub portal\n'
-    printf '  codespring both   open both\n'
+    printf 'Usage: codespring [app|hub|both|claude]\n'
+    printf '  codespring         open CodeSpringApp (same as codespring app)\n'
+    printf '  codespring hub     open the CodeSpringHub portal\n'
+    printf '  codespring both    open both\n'
+    printf '  codespring claude  connect Claude Desktop to CodeSpringHub (once per laptop)\n'
 }
 case "${1:-app}" in
-    app|hub|both) mode=${1:-app} ;;
+    app|hub|both|claude) mode=${1:-app} ;;
     -h|--help|help) usage; exit 0 ;;
     *) usage >&2; fail "Unknown option: $1" ;;
 esac
@@ -119,8 +120,20 @@ case "$OSTYPE" in
         ;;
 esac
 
+if [[ "$mode" == claude ]]; then
+    case "$OSTYPE" in
+        darwin*) laptop=mac ;;
+        msys*|mingw*|cygwin*) laptop=windows ;;
+        *) fail 'codespring claude sets up Claude Desktop on a Mac or Windows laptop.' ;;
+    esac
+fi
+
 start_on_cluster() {
-    ssh "${ssh_opts[@]}" "$1" python3 - "$mode" < "$runtime_dir/start-on-cluster.py"
+    if [[ "$mode" == claude || "$mode" == claude-done ]]; then
+        ssh "${ssh_opts[@]}" "$1" python3 - "$mode" "$laptop" "${1#*@}" < "$runtime_dir/start-on-cluster.py"
+    else
+        ssh "${ssh_opts[@]}" "$1" python3 - "$mode" < "$runtime_dir/start-on-cluster.py"
+    fi
 }
 
 remote=''
@@ -137,6 +150,74 @@ for host in bamdev1 bamdev2 bamdev3; do
 done
 [[ -n "$remote" ]] || fail 'Could not connect. Check your CSHL network or VPN connection and SSH access to bamdev.'
 
+if [[ "$mode" == claude ]]; then
+    claude_pattern='CodeSpringClaude: (\{.*\})'
+    [[ "$output" =~ $claude_pattern ]] || fail 'CodeSpringHub did not return the Claude Desktop settings.'
+    setup_file=$(mktemp "$config_dir/claude-setup.XXXXXXXX")
+    trap 'rm -f "$setup_file"' EXIT
+    printf '%s\n' "${BASH_REMATCH[1]}" > "$setup_file"
+    # Claude Desktop starts the Hub over SSH with nobody there to type a password: make sure this
+    # laptop signs in with a key. If not, make one (once) and add it to the cluster account.
+    batch_ok() { ssh -o BatchMode=yes -o ConnectTimeout=8 -o ControlPath=none -o StrictHostKeyChecking=accept-new "$remote" true 2>/dev/null; }
+    if ! batch_ok; then
+        key="$HOME/.ssh/id_ed25519"
+        if [[ ! -f "$key" ]]; then
+            printf 'Making an SSH key for this laptop (%s), so Claude can sign in to the cluster without a password...\n' "$key"
+            mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
+            ssh-keygen -q -t ed25519 -N '' -C "codespring-claude $username" -f "$key" || fail 'Could not make an SSH key.'
+        fi
+        printf 'Adding this laptop'"'"'s SSH key to your cluster account...\n'
+        ssh "${ssh_opts[@]}" "$remote" 'umask 077; mkdir -p ~/.ssh; read -r key; touch ~/.ssh/authorized_keys; grep -qxF "$key" ~/.ssh/authorized_keys || printf "%s\n" "$key" >> ~/.ssh/authorized_keys' < "$key.pub" ||
+            fail 'Could not add the SSH key to your cluster account.'
+        batch_ok || fail "SSH still asks for a password or passphrase. If $key has a passphrase, add it to your SSH agent (on a Mac: ssh-add --apple-use-keychain $key) and run codespring claude again."
+    fi
+    printf 'Adding BSR Agent to Claude Desktop...\n'
+    if [[ "$laptop" == mac ]]; then
+        /usr/bin/python3 - "$setup_file" <<'PYEOF' || fail 'Could not update Claude Desktop'"'"'s settings.'
+import json, pathlib, shutil, sys
+setup = json.loads(pathlib.Path(sys.argv[1]).read_text())
+home = pathlib.Path.home()
+server = setup["server"]
+if setup.get("helper_source"):
+    helper = home / ".codespring" / setup["helper_name"]
+    helper.write_text(setup["helper_source"])
+    server["args"] = [str(helper) if a == "~/.codespring/" + setup["helper_name"] else a for a in server["args"]]
+path = home / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
+path.parent.mkdir(parents=True, exist_ok=True)
+config = {}
+if path.exists():
+    shutil.copy(path, path.with_name(path.name + ".bak"))
+    config = json.loads(path.read_text() or "{}")
+servers = config.setdefault("mcpServers", {})
+for old in setup["remove"]:
+    servers.pop(old, None)
+servers[setup["connector"]] = server
+path.write_text(json.dumps(config, indent=2) + "\n")
+PYEOF
+    else
+        # Windows: PowerShell edits the file and writes it without a byte-order mark (Claude can't read one).
+        setup_win=$(cygpath -w "$setup_file")
+        CODESPRING_SETUP="$setup_win" powershell.exe -NoProfile -ExecutionPolicy Bypass -Command '
+$s = Get-Content -Raw $env:CODESPRING_SETUP | ConvertFrom-Json
+$p = Join-Path $env:APPDATA "Claude\claude_desktop_config.json"
+New-Item -ItemType Directory -Force (Split-Path $p) | Out-Null
+$c = [pscustomobject]@{}
+if (Test-Path $p) { Copy-Item $p "$p.bak"; $raw = Get-Content $p -Raw; if ($raw) { $c = $raw | ConvertFrom-Json } }
+if (-not $c.mcpServers) { $c | Add-Member -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{}) -Force }
+foreach ($old in $s.remove) { $c.mcpServers.PSObject.Properties.Remove($old) }
+$c.mcpServers | Add-Member -NotePropertyName $s.connector -NotePropertyValue $s.server -Force
+[IO.File]::WriteAllText($p, ($c | ConvertTo-Json -Depth 10))
+' || fail 'Could not update Claude Desktop'"'"'s settings.'
+    fi
+    printf 'Done. Quit and reopen Claude Desktop, then ask it: "Check my CodeSpring setup."\n'
+    printf '%s\n' "$(sed -n 's/.*"notice": "\([^"]*\)".*/\1/p' "$setup_file")"
+    rm -f "$setup_file"
+    # Tell the Hub, and open its Settings page, where Connect Claude shows when Claude connects.
+    mode=claude-done
+    output=$(start_on_cluster "$remote") || fail 'Claude Desktop is set up, but CodeSpringHub could not be opened.'
+    mode=hub
+fi
+
 # Each target: name, remote port, and the private part of the URL after the port.
 names=() remote_ports=() paths=()
 if [[ "$mode" != hub ]]; then
@@ -145,9 +226,9 @@ if [[ "$mode" != hub ]]; then
     names+=(CodeSpring) remote_ports+=("${BASH_REMATCH[1]}") paths+=("/?token=${BASH_REMATCH[2]}")
 fi
 if [[ "$mode" != app ]]; then
-    hub_pattern='CodeSpringHub: http://localhost:([0-9]{1,5})/#ticket=([A-Za-z0-9_-]{20,})'
+    hub_pattern='CodeSpringHub: http://localhost:([0-9]{1,5})(/[a-z]*)#ticket=([A-Za-z0-9_-]{20,})'
     if [[ "$output" =~ $hub_pattern ]]; then
-        names+=(CodeSpringHub) remote_ports+=("${BASH_REMATCH[1]}") paths+=("/#ticket=${BASH_REMATCH[2]}")
+        names+=(CodeSpringHub) remote_ports+=("${BASH_REMATCH[1]}") paths+=("${BASH_REMATCH[2]}#ticket=${BASH_REMATCH[3]}")
     elif [[ "$mode" == hub ]]; then
         fail 'The server launcher did not return a CodeSpringHub link.'
     else
