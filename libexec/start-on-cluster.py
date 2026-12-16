@@ -93,9 +93,13 @@ def main():
         # Claude Desktop is set up: the Hub remembers it and opens its Settings page.
         laptop, host = sys.argv[2], sys.argv[3]
         print("CodeSpringHub: {}".format(hub_call("claude_done", host, laptop)["link"]), flush=True)
+        print("CodeSpringAppPort: {}".format(20000 + os.getuid() % 20000), flush=True)
         return
     if mode == "hub":
         print("CodeSpringHub: {}".format(open_hub()), flush=True)
+        # The port CodeSpringApp uses for this account (run_codespringweb.sh: 20000 + uid % 20000),
+        # so the tunnel carries it too and the Hub's App buttons open with one click.
+        print("CodeSpringAppPort: {}".format(20000 + os.getuid() % 20000), flush=True)
         return
     hub = ThreadPoolExecutor(max_workers=1).submit(open_hub) if mode == "both" else None
     original_umask = os.umask(0o077)

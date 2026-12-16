@@ -174,8 +174,8 @@ if [[ "$mode" == claude ]]; then
     printf 'Adding BSR Agent to Claude Desktop...\n'
     if [[ "$laptop" == mac ]]; then
         /usr/bin/python3 - "$setup_file" <<'PYEOF' || fail 'Could not update Claude Desktop'"'"'s settings.'
-import json, pathlib, shutil, sys
-setup = json.loads(pathlib.Path(sys.argv[1]).read_text())
+import json, pathlib, shutil, subprocess, sys
+setup = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 home = pathlib.Path.home()
 server = setup["server"]
 if setup.get("helper_source"):
@@ -193,6 +193,36 @@ for old in setup["remove"]:
     servers.pop(old, None)
 servers[setup["connector"]] = server
 path.write_text(json.dumps(config, indent=2) + "\n")
+# The preference line: Claude Desktop keeps it in the person's Claude account, so it goes on the
+# clipboard to paste; Claude Code reads ~/.claude/CLAUDE.md, so it goes there once, under a marker.
+pref, marker = setup.get("preference"), setup.get("preference_marker")
+if pref:
+    try:
+        subprocess.run(["pbcopy"], input=pref.encode(), check=True)
+        print("\nLast step. %s. It's on your clipboard:\n  %s" % (setup["preference_where"], pref))
+    except Exception:
+        print("\nLast step. %s:\n  %s" % (setup["preference_where"], pref))
+    claude_dir = home / ".claude"
+    if marker and (claude_dir.is_dir() or shutil.which("claude")):
+        try:
+            md = claude_dir / "CLAUDE.md"
+            lines = md.read_text(encoding="utf-8").splitlines() if md.exists() else []
+            out, skip = [], False
+            for line in lines:
+                if skip:
+                    skip = False
+                elif line.strip() == marker:
+                    skip = True
+                else:
+                    out.append(line)
+            while out and not out[-1].strip():
+                out.pop()
+            out += ([""] if out else []) + [marker, pref]
+            claude_dir.mkdir(exist_ok=True)
+            md.write_text("\n".join(out) + "\n", encoding="utf-8")
+            print("Added the same line to Claude Code's settings (~/.claude/CLAUDE.md).")
+        except Exception as e:
+            print("Could not add it to ~/.claude/CLAUDE.md (%s); add it there yourself if you use Claude Code." % e)
 PYEOF
     else
         # Windows: PowerShell edits the file and writes it without a byte-order mark (Claude can't read one).
@@ -207,12 +237,31 @@ if (-not $c.mcpServers) { $c | Add-Member -NotePropertyName mcpServers -NoteProp
 foreach ($old in $s.remove) { $c.mcpServers.PSObject.Properties.Remove($old) }
 $c.mcpServers | Add-Member -NotePropertyName $s.connector -NotePropertyValue $s.server -Force
 [IO.File]::WriteAllText($p, ($c | ConvertTo-Json -Depth 10))
+if ($s.preference) {
+  try { Set-Clipboard -Value $s.preference; $tail = ". It is on your clipboard:" } catch { $tail = ":" }
+  Write-Output ("`nLast step. " + $s.preference_where + $tail + "`n  " + $s.preference)
+  $cd = Join-Path $env:USERPROFILE ".claude"
+  if ($s.preference_marker -and ((Test-Path $cd) -or (Get-Command claude -ErrorAction SilentlyContinue))) {
+    try {
+      New-Item -ItemType Directory -Force $cd | Out-Null
+      $md = Join-Path $cd "CLAUDE.md"
+      $lines = @(); if (Test-Path $md) { $lines = @(Get-Content $md -Encoding UTF8) }
+      $out = New-Object System.Collections.Generic.List[string]; $skip = $false
+      foreach ($l in $lines) { if ($skip) { $skip = $false } elseif ($l.Trim() -eq $s.preference_marker) { $skip = $true } else { $out.Add($l) } }
+      while ($out.Count -gt 0 -and -not $out[$out.Count - 1].Trim()) { $out.RemoveAt($out.Count - 1) }
+      if ($out.Count -gt 0) { $out.Add("") }
+      $out.Add($s.preference_marker); $out.Add($s.preference)
+      [IO.File]::WriteAllText($md, (($out -join "`n") + "`n"))
+      Write-Output "Added the same line to Claude Code settings (.claude\CLAUDE.md)."
+    } catch { Write-Output "Could not add it to .claude\CLAUDE.md; add it there yourself if you use Claude Code." }
+  }
+}
 ' || fail 'Could not update Claude Desktop'"'"'s settings.'
     fi
-    printf 'Done. Quit and reopen Claude Desktop, then ask it: "Check my CodeSpring setup."\n'
+    printf '\nThen quit and reopen Claude Desktop, and ask it: "Check my CodeSpring setup."\n'
     printf '%s\n' "$(sed -n 's/.*"notice": "\([^"]*\)".*/\1/p' "$setup_file")"
     rm -f "$setup_file"
-    # Tell the Hub, and open its Settings page, where Connect Claude shows when Claude connects.
+    # Tell the Hub, and open its Connect page, which shows when Claude connects.
     mode=claude-done
     output=$(start_on_cluster "$remote") || fail 'Claude Desktop is set up, but CodeSpringHub could not be opened.'
     mode=hub
@@ -236,6 +285,14 @@ if [[ "$mode" != app ]]; then
     fi
 fi
 
+# With the Hub alone, also carry CodeSpringApp's port (same number on both ends), so the Hub's App
+# buttons and Claude's App links open with one click. Best effort: the Hub still opens without it.
+app_forward=''
+if [[ "$mode" == hub ]]; then
+    app_port_pattern='CodeSpringAppPort: ([0-9]{4,5})'
+    [[ "$output" =~ $app_port_pattern ]] && app_forward="127.0.0.1:${BASH_REMATCH[1]}:127.0.0.1:${BASH_REMATCH[1]}"
+fi
+
 open_url() {
     if [[ "$OSTYPE" == darwin* ]] && open "$2"; then
         printf '%s opened in your browser.\n' "$1"
@@ -256,6 +313,8 @@ if "$windows"; then
     local_ports=("${remote_ports[@]}")
     for attempt in 1 2 3 4 5; do
         forwards=() urls=()
+        # The App's port must keep its number, so it rides along only on the first try.
+        [[ -n "$app_forward" && "$attempt" == 1 ]] && forwards+=(-L "$app_forward")
         for i in "${!names[@]}"; do
             forwards+=(-L "127.0.0.1:${local_ports[$i]}:127.0.0.1:${remote_ports[$i]}")
             urls+=("http://127.0.0.1:${local_ports[$i]}${paths[$i]}")
@@ -296,4 +355,7 @@ for i in "${!names[@]}"; do
         fail "Could not open the local SSH tunnel for $name."
     fi
 done
+if [[ -n "$app_forward" ]] && ! ssh "${ssh_opts[@]}" -o ExitOnForwardFailure=yes -O forward -L "$app_forward" "$remote" 2>/dev/null; then
+    printf 'Note: CodeSpringApp'"'"'s port is busy on this laptop, so the App may not open from the Hub. Use codespring app instead.\n' >&2
+fi
 exit 0
