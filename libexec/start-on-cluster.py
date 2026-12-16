@@ -50,10 +50,10 @@ def install_main(root, name):
     return destination
 
 
-# CodeSpringHub's portal. Until CodeSpringHub v2 has a portal, this is the v1
-# install; its open_portal() starts the person's portal if needed (detached, so
-# it outlives this launch) and returns a link that works once.
-HUB_ROOT = Path("/grid/bsr/data/data/bsr_readable_data/CodeSpringHub")
+# CodeSpringHub's portal: the v2 install. Its open_portal() (the same call as
+# v1's) starts the person's portal if needed (detached, so it outlives this
+# launch) and returns a link that works once.
+HUB_ROOT = Path("/grid/bsr/data/data/bsr_readable_data/CodeSpringHub-v2-dev")
 HUB_LINK = """
 import getpass, json
 from codespringhub.portal_launch import open_portal
@@ -62,7 +62,7 @@ print(json.dumps(open_portal(getpass.getuser())))
 
 
 def open_hub():
-    python = HUB_ROOT / "env" / "bin" / "python"
+    python = HUB_ROOT / ".venv" / "bin" / "python"
     if not python.is_file():
         raise OSError("CodeSpringHub is not installed at {}".format(HUB_ROOT))
     print("Starting CodeSpringHub...", file=sys.stderr, flush=True)
