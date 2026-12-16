@@ -22,6 +22,16 @@ The first-launch command enables `codespring` in this terminal and saves it for 
 codespring
 ```
 
+To open CodeSpringHub as well, or on its own:
+
+| Command | Opens |
+| --- | --- |
+| `codespring` or `codespring app` | CodeSpringApp |
+| `codespring hub` | the CodeSpringHub portal |
+| `codespring both` | both, each in its own browser tab |
+
+The Hub link works once. Run `codespring hub` again for a new one; your portal keeps running on the cluster. If the Hub fails to start with `codespring both`, the app still opens.
+
 Keep the launcher checkout in place. You can also double-click the launcher in that folder.
 
 | Laptop | Double-click |

@@ -13,8 +13,10 @@ DRIVER = """
 from pathlib import Path
 from unittest.mock import patch
 import runpy, sys
-with patch.object(Path, 'home', return_value=Path(sys.argv[2])):
-    runpy.run_path(sys.argv[1], run_name='__main__')
+script, home = sys.argv[1], sys.argv[2]
+sys.argv = [script] + sys.argv[3:]
+with patch.object(Path, 'home', return_value=Path(home)):
+    runpy.run_path(script, run_name='__main__')
 """
 
 
