@@ -29,7 +29,7 @@ To open CodeSpringHub as well, or on its own:
 | `codespring` or `codespring app` | CodeSpringApp |
 | `codespring hub` | the CodeSpringHub portal |
 | `codespring both` | both, each in its own browser tab |
-| `codespring claude` | connects Claude Desktop to CodeSpringHub (once per laptop), then opens the Hub's Settings |
+| `codespring claude` | connects Claude Desktop to CodeSpringHub (once per laptop), then opens the Hub's Connect page |
 
 The Hub link works once. Run `codespring hub` again for a new one; your portal keeps running on the cluster. If the Hub fails to start with `codespring both`, the app still opens.
 
@@ -48,7 +48,8 @@ Run `codespring claude` once on each laptop, then quit and reopen Claude Desktop
 
 1. Checks that this laptop can sign in to the cluster without a password. If not, it makes an SSH key (`~/.ssh/id_ed25519`, if you don't have one) and adds it to your cluster account, which may ask for your password one last time.
 2. Adds **BSR Agent** to Claude Desktop's settings (a backup of the old file is kept next to it). On a Mac it goes through a small reconnect helper, `~/.codespring/claude-connect.py`, so it recovers after sleep or a network change.
-3. Opens CodeSpringHub's Settings page, where **Connect Claude** shows when Claude has connected.
+3. Copies a one-line preference ("use the BSR Agent connector first") to your clipboard and tells you where to paste it in Claude Desktop (Settings, General, personal preferences). Claude keeps that setting in your Claude account, so only you can paste it. If you use Claude Code, it also adds the line once to `~/.claude/CLAUDE.md`, under a marker so a re-run updates it and nothing else in the file changes.
+4. Opens CodeSpringHub's Connect page, which shows when Claude has connected.
 
 Connecting means your CodeSpringHub usage (which tools Claude uses, when, and their inputs; not your conversation) is shared with BSR.
 
