@@ -1,6 +1,7 @@
 """Run on a cluster login node, with this file supplied over SSH on stdin."""
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -49,7 +50,39 @@ def install_main(root, name):
     return destination
 
 
+# CodeSpringHub's portal. Until CodeSpringHub v2 has a portal, this is the v1
+# install; its open_portal() starts the person's portal if needed (detached, so
+# it outlives this launch) and returns a link that works once.
+HUB_ROOT = Path("/grid/bsr/data/data/bsr_readable_data/CodeSpringHub")
+HUB_LINK = """
+import getpass, json
+from codespringhub.portal_launch import open_portal
+print(json.dumps(open_portal(getpass.getuser())))
+"""
+
+
+def open_hub():
+    python = HUB_ROOT / "env" / "bin" / "python"
+    if not python.is_file():
+        raise OSError("CodeSpringHub is not installed at {}".format(HUB_ROOT))
+    print("Starting CodeSpringHub...", file=sys.stderr, flush=True)
+    result = subprocess.run([str(python), "-c", HUB_LINK], cwd=str(Path.home()),
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, universal_newlines=True, check=False)
+    if result.returncode != 0:
+        lines = result.stderr.strip().splitlines() or ["exit status {}".format(result.returncode)]
+        raise OSError("CodeSpringHub did not start: {}".format(lines[-1]))
+    return json.loads(result.stdout.strip().splitlines()[-1])["link"]
+
+
 def main():
+    mode = sys.argv[1] if len(sys.argv) > 1 else "app"
+    if mode not in ("app", "hub", "both"):
+        sys.exit("Unknown CodeSpring mode: {}".format(mode))
+    if mode == "hub":
+        print("CodeSpringHub: {}".format(open_hub()), flush=True)
+        return
+    hub = ThreadPoolExecutor(max_workers=1).submit(open_hub) if mode == "both" else None
     original_umask = os.umask(0o077)
     root = Path.home() / ".codespring" / "runtime"
     root.mkdir(parents=True, exist_ok=True)
@@ -65,6 +98,12 @@ def main():
         os.umask(original_umask)
         env = dict(os.environ, CSL_CODESPRINGLAB_ROOT=str(lab))
         subprocess.run([str(app / "run_codespringweb.sh")], cwd=str(app), env=env, check=True)
+    if hub is not None:
+        # Still open the app when only the Hub fails.
+        try:
+            print("CodeSpringHub: {}".format(hub.result()), flush=True)
+        except (OSError, ValueError, KeyError) as exc:
+            print("CodeSpring: {}".format(exc), file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":
